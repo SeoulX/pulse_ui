@@ -48,3 +48,15 @@ Thumbs.db
 *.mov
 *.wmv
 
+
+# Env files
+.env
+.env.local
+.env.*.local
+
+# Next.js
+.next/
+out/
+
+# Dependencies
+node_modules/
