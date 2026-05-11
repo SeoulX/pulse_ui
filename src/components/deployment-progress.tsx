@@ -10,10 +10,12 @@ const STAGES = [
   { key: "approved", label: "Approved" },
   { key: "webhook", label: "Webhook" },
   { key: "tags", label: "Tags pushed" },
+  { key: "image_built", label: "Image built" },
+  { key: "manifest_pushed", label: "Manifests" },
   { key: "completed", label: "Completed" },
 ] as const;
 
-type StageIndex = 0 | 1 | 2 | 3 | 4;
+type StageIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 function stageForStatus(status: string): {
   reached: StageIndex;
@@ -23,9 +25,17 @@ function stageForStatus(status: string): {
   switch (status) {
     case "rejected":
       return { reached: 0, failed: true, failedAt: 1 };
+    case "failed_build":
+      return { reached: 3, failed: true, failedAt: 4 };
+    case "failed_manifest":
+      return { reached: 4, failed: true, failedAt: 5 };
     case "failed":
-      return { reached: 1, failed: true, failedAt: 2 };
+      return { reached: 5, failed: true, failedAt: 6 };
     case "completed":
+      return { reached: 6, failed: false, failedAt: 0 };
+    case "manifest_pushed":
+      return { reached: 5, failed: false, failedAt: 0 };
+    case "image_built":
       return { reached: 4, failed: false, failedAt: 0 };
     case "tags_pushed":
       return { reached: 3, failed: false, failedAt: 0 };
