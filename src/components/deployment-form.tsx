@@ -74,8 +74,7 @@ const ROLE_DESCRIPTIONS: Record<string, string> = {
 const TEAMS = [
   { value: "Backend", label: "Backend", hint: "<cluster>/<app>/" },
   { value: "Frontend", label: "Frontend", hint: "<cluster>/<app>/" },
-  { value: "DC", label: "DC", hint: "<cluster>/data-collection/<app>/" },
-  { value: "ML", label: "ML", hint: "<cluster>/data-collection/<app>/" },
+  { value: "DC/ML", label: "DC/ML", hint: "<cluster>/data-collection/<app>/" },
 ] as const;
 
 const CLUSTERS = ["kl-1", "kl-2", "net3"] as const;
