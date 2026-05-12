@@ -43,32 +43,24 @@ const KIND_DESCRIPTIONS: Record<string, string> = {
 const ROLES = [
   { value: "API", label: "API" },
   { value: "UI", label: "UI" },
-  { value: "Worker", label: "Worker" },
-  { value: "API+Worker", label: "API+Worker" },
   { value: "Streamlit", label: "Streamlit" },
-  { value: "Multi-Worker", label: "Multi-Worker" },
+  { value: "Worker", label: "Worker" },
 ] as const;
 
 const ROLE_DEFAULT_PORT: Record<string, number> = {
   API: 8000,
   UI: 3000,
-  Worker: 8000,
-  "API+Worker": 8000,
   Streamlit: 8501,
-  "Multi-Worker": 8000,
+  Worker: 8000,
 };
 
 const ROLE_DESCRIPTIONS: Record<string, string> = {
-  API: "HTTP API server on port 8000. Gets service + ingress + cert + HPA. Reads env from configMap at startup.",
+  API: "HTTP API server on port 8000. Gets service + ingress + cert + HPA. Toggle the checkbox below if it also ships a background worker (separate Dockerfile.worker, runs alongside).",
   UI: "Static frontend (built Next.js, nginx, Vite). Service + ingress, no envFrom — runtime env vars are not used.",
-  Worker:
-    "Long-running background processor (queue consumer, scheduler). No service, no ingress — env-only inputs.",
-  "API+Worker":
-    "One repo, two shapes — server (api shape, ingress) and worker (no ingress) under each env. Needs devops/Dockerfile.server + devops/Dockerfile.worker.",
   Streamlit:
     "Streamlit dashboard (port 8501, `streamlit run`). API-shaped (envFrom + ingress) so it can hit DB/Redis. Bound to internal-tools UX, not for end users.",
-  "Multi-Worker":
-    "One repo, many ScaledJob workers (one per Redis queue). Repo must ship devops/workers.yaml — bootstrap reads it to scaffold N children. Port/domain/env-vars come from the yaml, not this form.",
+  Worker:
+    "Long-running background processor (queue consumer, scheduler). No service, no ingress — env-only inputs. Use this when there is no HTTP API at all.",
 };
 
 const TEAMS = [
@@ -77,7 +69,7 @@ const TEAMS = [
   { value: "DC/ML", label: "DC/ML", hint: "<cluster>/data-collection/<app>/" },
 ] as const;
 
-const CLUSTERS = ["kl-1", "kl-2", "net3"] as const;
+const CLUSTERS = ["kl-1", "kl-2"] as const;
 
 const ENVIRONMENTS = [
   { value: "staging", label: "staging", tag: "v0.0.0-alpha" },
@@ -135,11 +127,9 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
   const [team, setTeam] = useState<Team>("Backend");
   const [workloadKind, setWorkloadKind] = useState<WorkloadKind>("Deployment");
   const [role, setRole] = useState<Role>("API");
+  const [withWorker, setWithWorker] = useState(false);
   const [cluster, setCluster] = useState<Cluster>("kl-1");
-  const [environments, setEnvironments] = useState<Environment[]>([
-    "staging",
-    "production",
-  ]);
+  const [environments, setEnvironments] = useState<Environment[]>(["staging"]);
   const [envVarsStaging, setEnvVarsStaging] = useState("");
   const [envVarsProduction, setEnvVarsProduction] = useState("");
   const [domain, setDomain] = useState("");
@@ -158,33 +148,41 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
   const isDeployment = workloadKind === "Deployment";
   const envsDisabled = environments.length === 0;
   const isFrontend = team === "Frontend";
-  const isMultiWorker = role === "Multi-Worker";
-  // Multi-Worker delegates port/domain/env-vars to devops/workers.yaml in the repo.
+  const isDcMl = team === "DC/ML";
+  // DC/ML + ScaledJob is implicitly multi-worker — devops/workers.yaml owns
+  // port/domain/env-vars, so the form hides them.
+  const isMultiWorker = isDcMl && workloadKind === "ScaledJob";
   const envRequired = !isFrontend && !isMultiWorker;
   const envVisible = (!isFrontend || showFrontendEnv) && !isMultiWorker;
   const stagingPicked = environments.includes("staging");
   const productionPicked = environments.includes("production");
-  // Port is relevant only when there's a service AND the form owns the value:
-  // Deployment kind, role not in {Worker, Multi-Worker}, and not a non-Deployment kind.
+  // Port is relevant only when there's a service AND the form owns the value.
   const portUsed = isDeployment && role !== "Worker" && !isMultiWorker;
   const domainUsed = isDeployment && !isMultiWorker;
+  // Role row hidden entirely for Multi-Worker (DC/ML scaledjob) — role is implied.
+  const roleRowVisible = isDeployment && !isMultiWorker;
 
   const availableRoles = isFrontend
     ? ROLES.filter((r) => r.value === "UI")
     : ROLES.filter((r) => r.value !== "UI");
   const availableKinds = isFrontend
     ? WORKLOAD_KINDS.filter((k) => k.value === "Deployment")
-    : WORKLOAD_KINDS;
+    : isDcMl
+      ? WORKLOAD_KINDS.filter((k) => k.value === "ScaledJob")
+      : WORKLOAD_KINDS;
 
   useEffect(() => {
     if (isFrontend) {
       setRole("UI");
       setWorkloadKind("Deployment");
+    } else if (isDcMl) {
+      setWorkloadKind("ScaledJob");
+      setShowFrontendEnv(false);
     } else {
       setRole((prev) => (prev === "UI" ? "API" : prev));
       setShowFrontendEnv(false);
     }
-  }, [isFrontend]);
+  }, [isFrontend, isDcMl]);
 
   useEffect(() => {
     // Default the container port from the selected role. Devs can still edit
@@ -243,7 +241,8 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
           requested_by: requestedBy.trim(),
           team,
           workload_kind: workloadKind,
-          role: isDeployment ? role : null,
+          role: isMultiWorker ? null : isDeployment ? role : null,
+          with_worker: role === "API" && withWorker && !isMultiWorker,
           cluster,
           environments,
           env_vars: envVarsPayload,
@@ -269,8 +268,9 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
       setTeam("Backend");
       setWorkloadKind("Deployment");
       setRole("API");
+      setWithWorker(false);
       setCluster("kl-1");
-      setEnvironments(["staging", "production"]);
+      setEnvironments(["staging"]);
       setEnvVarsStaging("");
       setEnvVarsProduction("");
       setDomain("");
@@ -405,56 +405,50 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
           </p>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-[1fr,7rem]">
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">
-              Public Domain <span className="text-muted-foreground">(optional)</span>
-            </label>
-            <input
-              type="text"
-              value={domain}
-              disabled={!domainUsed}
-              onChange={(e) => setDomain(e.target.value)}
-              placeholder="my-app.media-meter.in"
-              className={`${inputClass} ${
-                !domainUsed ? "cursor-not-allowed opacity-50" : ""
-              }`}
-            />
+        {!isMultiWorker && (
+          <div className="grid gap-3 sm:grid-cols-[1fr,7rem]">
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">
+                Public Domain <span className="text-muted-foreground">(optional)</span>
+              </label>
+              <input
+                type="text"
+                value={domain}
+                disabled={!domainUsed}
+                onChange={(e) => setDomain(e.target.value)}
+                placeholder="my-app.media-meter.in"
+                className={`${inputClass} ${
+                  !domainUsed ? "cursor-not-allowed opacity-50" : ""
+                }`}
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">
+                Container Port
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                value={port}
+                disabled={!portUsed}
+                onChange={(e) => setPort(Number(e.target.value) || 0)}
+                className={`${inputClass} ${
+                  !portUsed ? "cursor-not-allowed opacity-50" : ""
+                }`}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground sm:col-span-2">
+              Domain — staging appends <code className="rounded bg-muted px-1 font-mono">-staging</code>{" "}
+              to the leftmost label (e.g. <code className="rounded bg-muted px-1 font-mono">my-app-staging.media-meter.in</code>);
+              blank → <code className="rounded bg-muted px-1 font-mono">&lt;slug&gt;.media-meter.in</code>.
+              {" "}Port —{" "}
+              {portUsed
+                ? "defaults from Role (API 8000, UI 3000, Streamlit 8501); override anytime."
+                : `not used for ${role === "Worker" ? "Worker (no service)" : `${workloadKind} (runs to completion / no exposed port)`}.`}
+            </p>
           </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">
-              Container Port
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={65535}
-              value={port}
-              disabled={!portUsed}
-              onChange={(e) => setPort(Number(e.target.value) || 0)}
-              className={`${inputClass} ${
-                !portUsed ? "cursor-not-allowed opacity-50" : ""
-              }`}
-            />
-          </div>
-          <p className="text-xs text-muted-foreground sm:col-span-2">
-            {isMultiWorker ? (
-              <>
-                Domain &amp; port come from <code className="rounded bg-muted px-1 font-mono">devops/workers.yaml</code> per server/worker entry.
-              </>
-            ) : (
-              <>
-                Domain — staging appends <code className="rounded bg-muted px-1 font-mono">-staging</code>{" "}
-                to the leftmost label (e.g. <code className="rounded bg-muted px-1 font-mono">my-app-staging.media-meter.in</code>);
-                blank → <code className="rounded bg-muted px-1 font-mono">&lt;slug&gt;.media-meter.in</code>.
-                {" "}Port —{" "}
-                {portUsed
-                  ? "defaults from Role (API 8000, UI 3000, Streamlit 8501); override anytime."
-                  : `not used for ${role === "Worker" ? "Worker (no service)" : `${workloadKind} (runs to completion / no exposed port)`}.`}
-              </>
-            )}
-          </p>
-        </div>
+        )}
 
         <div>
           <label className="mb-1.5 block text-sm font-medium">Team</label>
@@ -501,14 +495,13 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
             ))}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {isFrontend
-              ? "Locked to Deploy because Team = Frontend. "
-              : ""}
+            {isFrontend && "Locked to Deploy because Team = Frontend. "}
+            {isDcMl && "Locked to ScaledJob because Team = DC/ML. "}
             {KIND_DESCRIPTIONS[workloadKind]}
           </p>
         </div>
 
-        {isDeployment && (
+        {roleRowVisible && (
           <div>
             <label className="mb-1.5 block text-sm font-medium">Role</label>
             <div className="flex flex-wrap gap-2">
@@ -526,6 +519,24 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
                 </button>
               ))}
             </div>
+            {role === "API" && !isFrontend && (
+              <label className="mt-2 flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={withWorker}
+                  onChange={(e) => setWithWorker(e.target.checked)}
+                  className="h-4 w-4 rounded border-border"
+                />
+                <span>
+                  Also ships a worker{" "}
+                  <span className="text-xs text-muted-foreground">
+                    — adds a second pod from{" "}
+                    <code className="rounded bg-muted px-1 font-mono">devops/Dockerfile.worker</code>{" "}
+                    alongside the API.
+                  </span>
+                </span>
+              </label>
+            )}
             <p className="mt-1 text-xs text-muted-foreground">
               {isFrontend
                 ? "Locked to UI because Team = Frontend. "
@@ -659,7 +670,7 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
       </div>
 
 
-      {!isDeployment && (
+      {!isDeployment && !isMultiWorker && (
         <div className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-900/20 dark:text-amber-300">
           <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
           <div>
@@ -682,14 +693,11 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
         <div className="flex gap-3 rounded-xl border border-blue-300 bg-blue-50 p-3 text-sm text-blue-800 dark:border-blue-900/50 dark:bg-blue-900/20 dark:text-blue-300">
           <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
           <div>
-            <p className="font-medium">Multi-Worker uses devops/workers.yaml</p>
+            <p className="font-medium">DC/ML scaledjob — scaffolded from devops/workers.yaml</p>
             <p className="mt-1 text-xs">
-              Your repo must include <code className="rounded bg-blue-100 px-1 font-mono dark:bg-blue-900/40">devops/workers.yaml</code>{" "}
-              listing each worker (queue name, max replicas, image alias). The bootstrap script reads it to scaffold one ScaledJob child per worker. See{" "}
-              <code className="rounded bg-blue-100 px-1 font-mono dark:bg-blue-900/40">
-                devops-tools/jenkins/workers.schema.md
-              </code>{" "}
-              for the schema. Domain, port, and per-env env-vars all come from that file — this form just collects cluster + team + envs.
+              DC/ML scrapers are always multi-worker. Your repo must ship{" "}
+              <code className="rounded bg-blue-100 px-1 font-mono dark:bg-blue-900/40">devops/workers.yaml</code>{" "}
+              listing each worker (queue name, max replicas, image alias). The bootstrap script reads it to scaffold one ScaledJob child per worker. Domain, port, env-vars, and per-worker overrides all come from that file — this form just records team + cluster + envs.
             </p>
           </div>
         </div>
