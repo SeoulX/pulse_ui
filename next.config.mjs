@@ -1,19 +1,11 @@
 /** @type {import('next').NextConfig} */
-// Server-side proxy: the browser always calls /api/* on the same origin as the
-// UI; Next.js (running in the pulse-ui pod) forwards to the backend via cluster
-// DNS. Avoids baking a public URL into the static bundle and eliminates CORS.
-// Set PULSE_API_INTERNAL_URL via the pod's configMap (or compose env) to point
-// at the backend. Falls back to localhost:8000 for local `next dev` outside
-// docker.
-const API_INTERNAL = process.env.PULSE_API_INTERNAL_URL || "http://localhost:8000";
-
+// API proxy lives at src/app/api/[...path]/route.ts (runtime handler that
+// reads PULSE_API_INTERNAL_URL fresh on every request). next.config.mjs
+// rewrites would bake the destination URL into the routes manifest at build
+// time, which means the runtime configMap can't override it — that's why
+// we don't use rewrites here anymore.
 const nextConfig = {
   output: "standalone",
-  async rewrites() {
-    return [
-      { source: "/api/:path*", destination: `${API_INTERNAL}/api/:path*` },
-    ];
-  },
 };
 
 export default nextConfig;
