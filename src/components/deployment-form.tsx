@@ -76,11 +76,24 @@ const ENVIRONMENTS = [
   { value: "production", label: "production", tag: "v0.0.0" },
 ] as const;
 
+// Route53 zones available to devs. external-dns in kl-1 watches Ingress
+// resources and writes A records under whichever zone is selected. Order
+// puts the de-facto default first.
+const DOMAIN_ZONES = [
+  "media-meter.in",
+  "media-meter.com",
+  "sekond.io",
+  "scoup.app",
+  "salina.app",
+  "metawhale.app",
+] as const;
+
 type WorkloadKind = (typeof WORKLOAD_KINDS)[number]["value"];
 type Role = (typeof ROLES)[number]["value"];
 type Team = (typeof TEAMS)[number]["value"];
 type Cluster = (typeof CLUSTERS)[number];
 type Environment = (typeof ENVIRONMENTS)[number]["value"];
+type DomainZone = (typeof DOMAIN_ZONES)[number];
 
 const inputClass =
   "w-full rounded-xl border bg-background px-4 py-2.5 text-sm outline-none transition-all focus:border-[#e8871e] focus:ring-2 focus:ring-[#e8871e]/20 dark:focus:border-[#2a7f9e] dark:focus:ring-[#2a7f9e]/20";
@@ -133,6 +146,7 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
   const [envVarsStaging, setEnvVarsStaging] = useState("");
   const [envVarsProduction, setEnvVarsProduction] = useState("");
   const [domain, setDomain] = useState("");
+  const [domainZone, setDomainZone] = useState<DomainZone>("media-meter.in");
   const [port, setPort] = useState(8000);
   const [showFrontendEnv, setShowFrontendEnv] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -247,6 +261,7 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
           environments,
           env_vars: envVarsPayload,
           domain: domain.trim() || null,
+          domain_zone: domainZone,
           port,
         }),
       });
@@ -274,6 +289,7 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
       setEnvVarsStaging("");
       setEnvVarsProduction("");
       setDomain("");
+      setDomainZone("media-meter.in");
       setPort(8000);
       // keep requestedBy as-is for convenience on repeat submits
       mutate("/api/deployments");
@@ -407,16 +423,35 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
 
         {!isMultiWorker && (
           <div className="grid gap-3 sm:grid-cols-[1fr,7rem]">
+            <div className="sm:col-span-2">
+              <label className="mb-1.5 block text-sm font-medium">
+                Domain Zone
+              </label>
+              <select
+                value={domainZone}
+                disabled={!domainUsed}
+                onChange={(e) => setDomainZone(e.target.value as DomainZone)}
+                className={`${inputClass} ${
+                  !domainUsed ? "cursor-not-allowed opacity-50" : ""
+                }`}
+              >
+                {DOMAIN_ZONES.map((z) => (
+                  <option key={z} value={z}>
+                    {z}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <label className="mb-1.5 block text-sm font-medium">
-                Public Domain <span className="text-muted-foreground">(optional)</span>
+                Public Domain <span className="text-muted-foreground">(override, optional)</span>
               </label>
               <input
                 type="text"
                 value={domain}
                 disabled={!domainUsed}
                 onChange={(e) => setDomain(e.target.value)}
-                placeholder="my-app.media-meter.in"
+                placeholder={`my-app.${domainZone}`}
                 className={`${inputClass} ${
                   !domainUsed ? "cursor-not-allowed opacity-50" : ""
                 }`}
@@ -439,9 +474,11 @@ export function DeploymentForm({ onSubmitted }: DeploymentFormProps = {}) {
               />
             </div>
             <p className="text-xs text-muted-foreground sm:col-span-2">
-              Domain — staging appends <code className="rounded bg-muted px-1 font-mono">-staging</code>{" "}
-              to the leftmost label (e.g. <code className="rounded bg-muted px-1 font-mono">my-app-staging.media-meter.in</code>);
-              blank → <code className="rounded bg-muted px-1 font-mono">&lt;slug&gt;.media-meter.in</code>.
+              Zone — pick the Route53 zone. Default host is{" "}
+              <code className="rounded bg-muted px-1 font-mono">&lt;slug&gt;.{domainZone}</code>{" "}
+              (staging adds <code className="rounded bg-muted px-1 font-mono">-staging</code>{" "}
+              to the leftmost label). external-dns in kl-1 creates the A record automatically.
+              Override — set if you need a non-default hostname (e.g. apex, multi-label).
               {" "}Port —{" "}
               {portUsed
                 ? "defaults from Role (API 8000, UI 3000, Streamlit 8501); override anytime."
